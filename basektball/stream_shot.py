@@ -38,15 +38,16 @@ if not sh_act or not el_act:
     names = [actuators.get(i).getName() for i in range(actuators.getSize())]
     raise RuntimeError(f"Could not auto-match actuators. Available: {names}")
 
-# Attach PrescribedController with updatable Constant functions
 controller = osim.PrescribedController()
 controller.addActuator(sh_act)
 controller.addActuator(el_act)
+controller.prescribeControlForActuator(sh_act.getName(), osim.Constant(0.0))
+controller.prescribeControlForActuator(el_act.getName(), osim.Constant(0.0))
+model.addController(controller)
+
+# Grab the live functions AFTER they have been added
 sh_ctrl = osim.Constant.safeDownCast(controller.get_ControlFunctions().get(0))
 el_ctrl = osim.Constant.safeDownCast(controller.get_ControlFunctions().get(1))
-controller.prescribeControlForActuator(sh_act.getName(), sh_ctrl)
-controller.prescribeControlForActuator(el_act.getName(), el_ctrl)
-model.addController(controller)
 
 state = model.initSystem()
 manager = osim.Manager(model)
