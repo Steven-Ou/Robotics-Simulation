@@ -29,9 +29,9 @@ sh_act, el_act = None, None
 for i in range(actuators.getSize()):
     act = actuators.get(i)
     name = act.getName().lower()
-    if "shoulder" in name or "elv" in name:
+    if "shoulder_elv" in name:
         sh_act = act
-    elif "elbow" in name:
+    elif "elbow_flexion" in name:
         el_act = act
 
 if not sh_act or not el_act:
@@ -42,10 +42,10 @@ if not sh_act or not el_act:
 controller = osim.PrescribedController()
 controller.addActuator(sh_act)
 controller.addActuator(el_act)
-sh_func = osim.Constant(0.0)
-el_func = osim.Constant(0.0)
-controller.prescribeControlForActuator(sh_act.getName(), sh_func)
-controller.prescribeControlForActuator(el_act.getName(), el_func)
+sh_ctrl = osim.Constant.safeDownCast(controller.get_ControlFunctions().get(0))
+el_ctrl = osim.Constant.safeDownCast(controller.get_ControlFunctions().get(1))
+controller.prescribeControlForActuator(sh_act.getName(), sh_ctrl)
+controller.prescribeControlForActuator(el_act.getName(), el_ctrl)
 model.addController(controller)
 
 state = model.initSystem()
@@ -76,8 +76,8 @@ for i in range(1, steps + 1):
     sh_tau = kp_sh * (sh_target - sh_q) - kd_sh * sh_qd
     el_tau = kp_el * (el_target - el_q) - kd_el * el_qd
 
-    sh_func.setValue(sh_tau)
-    el_func.setValue(el_tau)
+    sh_ctrl.setValue(sh_tau)
+    el_ctrl.setValue(el_tau)
 
     # Step physics forward
     state = manager.integrate(t)
