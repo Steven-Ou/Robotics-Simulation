@@ -38,18 +38,12 @@ if not sh_act or not el_act:
     names = [actuators.get(i).getName() for i in range(actuators.getSize())]
     raise RuntimeError(f"Could not auto-match actuators. Available: {names}")
 
-controller = osim.PrescribedController()
-controller.addActuator(sh_act)
-controller.addActuator(el_act)
-controller.prescribeControlForActuator(sh_act.getName(), osim.Constant(0.0))
-controller.prescribeControlForActuator(el_act.getName(), osim.Constant(0.0))
-model.addController(controller)
-
-# Grab the live functions AFTER they have been added
-sh_ctrl = osim.Constant.safeDownCast(controller.get_ControlFunctions().get(0))
-el_ctrl = osim.Constant.safeDownCast(controller.get_ControlFunctions().get(1))
+sh_act = osim.ScalarActuator.safeDownCast(sh_act)
+el_act = osim.ScalarActuator.safeDownCast(el_act)
 
 state = model.initSystem()
+sh_act.overrideActuation(state, True)
+el_act.overrideActuation(state, True)
 manager = osim.Manager(model)
 manager.initialize(state)
 
@@ -77,8 +71,8 @@ for i in range(1, steps + 1):
     sh_tau = kp_sh * (sh_target - sh_q) - kd_sh * sh_qd
     el_tau = kp_el * (el_target - el_q) - kd_el * el_qd
 
-    sh_ctrl.setValue(sh_tau)
-    el_ctrl.setValue(el_tau)
+    sh_act.setOverrideActuation(state, sh_tau)
+    el_act.setOverrideActuation(state, el_tau)
 
     # Step physics forward
     state = manager.integrate(t)
