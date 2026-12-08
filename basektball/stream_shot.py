@@ -48,10 +48,10 @@ manager = osim.Manager(model)
 manager.initialize(state)
 
 # 3. PD Controller targets (radians) & gains for a shooting motion
-sh_target = math.radians(135.0)  # Raise arm high
-el_target = math.radians(20.0)  # Extend elbow at release
-kp_sh, kd_sh = 80.0, 12.0
-kp_el, kd_el = 50.0, 8.0
+sh_target = math.radians(120.0)  # High release angle
+el_target = math.radians(15.0)   # Clean follow-through extension
+kp_sh, kd_sh = 18.0, 6.0         # Gentler shoulder lift + damping
+kp_el, kd_el = 10.0, 3.0         # Smooth elbow snap
 
 dt = 0.01  # 100 Hz
 steps = 150
