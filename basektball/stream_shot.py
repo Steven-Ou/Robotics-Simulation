@@ -187,7 +187,81 @@ def run_shot(profile):
     )
     return {"id": shot_id, "y0": y0, "v_h": v_h, "v_y": v_y, "verdict": verdict}
 
+def build_3d_scene_and_motion(tuned_states_table, release_info):
+    """Creates ue_basketball.osim with a 3D ball + hoop and updates shot_motion.sto."""
+    t_rel, rx, ry, rz, vx, vy, vz, impulse_scale = release_info
+    v_h = max(math.hypot(vx, vz) * impulse_scale, 0.5)
+    ux, uz = (vx / max(math.hypot(vx, vz), 1e-6)), (vz / max(math.hypot(vx, vz), 1e-6))
+    v_y = vy * impulse_scale
 
+    # Place hoop directly along the arm's 3D release direction
+    hoop_x = rx + ux * HOOP_DIST
+    hoop_y = HOOP_HEIGHT - SHOULDER_HEIGHT_OFFSET
+    hoop_z = rz + uz * HOOP_DIST
+
+    scene = osim.Model(MODEL_PATH)
+
+    # 1. Add 3D Orange Basketball with a FreeJoint
+    ball_body = osim.Body("basketball", 0.62, osim.Vec3(0), osim.Inertia(0.005))
+    ball_geom = osim.Sphere(0.12)
+    ball_geom.setColor(osim.Vec3(0.95, 0.45, 0.1))
+    ball_body.attachGeometry(ball_geom)
+    ball_joint = osim.FreeJoint(
+        "ball_joint", scene.getGround(), osim.Vec3(0), osim.Vec3(0),
+        ball_body, osim.Vec3(0), osim.Vec3(0)
+    )
+    scene.addBody(ball_body)
+    scene.addJoint(ball_joint)
+
+    # 2. Add 3D Rim & Backboard attached to ground
+    rim_frame = osim.PhysicalOffsetFrame(
+        "rim_frame", scene.getGround(), osim.Transform(osim.Vec3(hoop_x, hoop_y, hoop_z))
+    )
+    rim = osim.Cylinder(0.23, 0.02)
+    rim.setColor(osim.Vec3(1.0, 0.25, 0.0))
+    rim_frame.attachGeometry(rim)
+    scene.addComponent(rim_frame)
+
+    board_frame = osim.PhysicalOffsetFrame(
+        "board_frame", scene.getGround(),
+        osim.Transform(osim.Vec3(hoop_x + ux * 0.28, hoop_y + 0.35, hoop_z + uz * 0.28))
+    )
+    board = osim.Brick(osim.Vec3(0.03, 0.55, 0.90))
+    board.setColor(osim.Vec3(0.9, 0.9, 0.95))
+    board_frame.attachGeometry(board)
+    scene.addComponent(board_frame)
+
+    scene.finalizeConnections()
+    scene.printToXML("ue_basketball.osim")
+
+    # 3. Append basketball 3D trajectory columns to shot_motion.sto
+    times = tuned_states_table.getIndependentColumn()
+    n = len(times)
+    bx, by, bz = osim.Vector(n, 0.0), osim.Vector(n, 0.0), osim.Vector(n, 0.0)
+    zeros = osim.Vector(n, 0.0)
+
+    for idx, t in enumerate(times):
+        if t <= t_rel:
+            bx[idx], by[idx], bz[idx] = rx, ry, rz
+        else:
+            dt_fly = t - t_rel
+            bx[idx] = rx + ux * v_h * dt_fly
+            by[idx] = max(ry + v_y * dt_fly - 0.5 * G * (dt_fly ** 2), -SHOULDER_HEIGHT_OFFSET)
+            bz[idx] = rz + uz * v_h * dt_fly
+
+    for col_name, vec in [
+        ("/jointset/ball_joint/ball_joint_coord_0/value", zeros),
+        ("/jointset/ball_joint/ball_joint_coord_1/value", zeros),
+        ("/jointset/ball_joint/ball_joint_coord_2/value", zeros),
+        ("/jointset/ball_joint/ball_joint_coord_3/value", bx),
+        ("/jointset/ball_joint/ball_joint_coord_4/value", by),
+        ("/jointset/ball_joint/ball_joint_coord_5/value", bz),
+    ]:
+        tuned_states_table.appendColumn(col_name, vec)
+
+    osim.STOFileAdapter.write(tuned_states_table, "shot_motion.sto")
+    print("Saved 3D scene: ue_basketball.osim + shot_motion.sto")
+    
 # Run all 3 profiles
 print("Running 3-shot PD benchmark & streaming to kdb+...")
 arcs = [run_shot(p) for p in PROFILES]
