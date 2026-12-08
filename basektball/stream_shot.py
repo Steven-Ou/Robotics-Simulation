@@ -236,6 +236,7 @@ def build_3d_court_and_motion(
         scene.addBody(l_arm)
         scene.addJoint(l_joint)
 
+        # Upper left arm + elbow + connected bent forearm
         l_upper = osim.PhysicalOffsetFrame(
             "l_upper_seg", l_arm, osim.Transform(osim.Vec3(0.0, -0.14, 0.0))
         )
@@ -244,12 +245,22 @@ def build_3d_court_and_motion(
         l_upper.attachGeometry(l_cyl1)
         scene.addComponent(l_upper)
 
+        # Smooth elbow sphere connecting upper arm and forearm
+        l_elbow = osim.PhysicalOffsetFrame(
+            "l_elbow_seg", l_arm, osim.Transform(osim.Vec3(0.0, -0.28, 0.0))
+        )
+        l_elb_sph = osim.Sphere(0.042)
+        l_elb_sph.setColor(osim.Vec3(*skin))
+        l_elbow.attachGeometry(l_elb_sph)
+        scene.addComponent(l_elbow)
+
+        # Forearm angled cleanly forward (+X) from the elbow
         l_fore = osim.PhysicalOffsetFrame(
             "l_fore_seg",
             l_arm,
             osim.Transform(
-                osim.Rotation(math.radians(75.0), osim.CoordinateAxis(2)),
-                osim.Vec3(0.11, -0.26, 0.08),
+                osim.Rotation(math.radians(90.0), osim.CoordinateAxis(2)),
+                osim.Vec3(0.13, -0.28, 0.0),
             ),
         )
         l_cyl2 = osim.Cylinder(0.036, 0.13)
@@ -258,7 +269,7 @@ def build_3d_court_and_motion(
         scene.addComponent(l_fore)
 
         l_hand = osim.PhysicalOffsetFrame(
-            "l_hand_seg", l_arm, osim.Transform(osim.Vec3(0.22, -0.24, 0.14))
+            "l_hand_seg", l_arm, osim.Transform(osim.Vec3(0.26, -0.28, 0.0))
         )
         l_sph = osim.Sphere(0.048)
         l_sph.setColor(osim.Vec3(*skin))
