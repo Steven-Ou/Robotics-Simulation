@@ -119,9 +119,15 @@ def add_cyl(scene, name, pos, radius, half_h, color, rot=None):
 
 
 def build_3d_court_and_motion(
-    tuned_states_table, hand_traj, release_info, hoop_dist, out_sto, out_osim=None
+    tuned_states_table,
+    hand_traj,
+    sh_traj,
+    release_info,
+    hoop_dist,
+    out_sto,
+    out_osim=None,
 ):
-    """Builds full-body shooter + hardwood court + pro hoop, and writes swish .sto."""
+    """Builds clean full-body 2-arm shooter (no skeleton) + hardwood court + pro hoop."""
     t_rel, rx, ry, rz, ux, uz, v_h, v_y = release_info
     floor_y = -SHOULDER_HEIGHT_OFFSET
     hoop_x = rx + ux * hoop_dist
@@ -132,6 +138,60 @@ def build_3d_court_and_motion(
 
     if out_osim:
         scene = osim.Model(MODEL_PATH)
+
+        # --- 0. Hide all raw skeleton bone meshes from ue_torque.osim ---
+        bodies = scene.getBodySet()
+        for b_idx in range(bodies.getSize()):
+            body = bodies.get(b_idx)
+            for g_idx in range(body.getProperty_attached_geometry().size()):
+                body.upd_attached_geometry(g_idx).upd_Appearance().set_visible(False)
+
+        # Attach sleek athletic sleeve + skin geometry directly to the moving right arm
+        skin = (0.85, 0.68, 0.55)
+        jersey = (0.10, 0.28, 0.72)
+
+        if bodies.contains("humerus"):
+            hum = bodies.get("humerus")
+            upper_f = osim.PhysicalOffsetFrame(
+                "r_upper_arm", hum, osim.Transform(osim.Vec3(0.0, -0.15, 0.0))
+            )
+            g = osim.Cylinder(0.048, 0.14)
+            g.setColor(osim.Vec3(*skin))
+            upper_f.attachGeometry(g)
+            scene.addComponent(upper_f)
+            # Shoulder sleeve cap
+            sh_cap = osim.PhysicalOffsetFrame(
+                "r_sleeve", hum, osim.Transform(osim.Vec3(0.0, -0.02, 0.0))
+            )
+            sc = osim.Sphere(0.062)
+            sc.setColor(osim.Vec3(*jersey))
+            sh_cap.attachGeometry(sc)
+            scene.addComponent(sh_cap)
+
+        forearm_name = (
+            "ulna"
+            if bodies.contains("ulna")
+            else ("radius" if bodies.contains("radius") else None)
+        )
+        if forearm_name:
+            fa = bodies.get(forearm_name)
+            fore_f = osim.PhysicalOffsetFrame(
+                "r_forearm", fa, osim.Transform(osim.Vec3(0.0, -0.13, 0.0))
+            )
+            fg = osim.Cylinder(0.038, 0.13)
+            fg.setColor(osim.Vec3(*skin))
+            fore_f.attachGeometry(fg)
+            scene.addComponent(fore_f)
+
+        if bodies.contains(HAND_BODY):
+            hb = bodies.get(HAND_BODY)
+            hand_f = osim.PhysicalOffsetFrame(
+                "r_hand_geom", hb, osim.Transform(osim.Vec3(0.0, -0.03, 0.0))
+            )
+            hg = osim.Sphere(0.052)
+            hg.setColor(osim.Vec3(*skin))
+            hand_f.attachGeometry(hg)
+            scene.addComponent(hand_f)
 
         # --- A. 3D Orange Basketball ---
         ball_body = osim.Body("basketball", 0.62, osim.Vec3(0), osim.Inertia(0.005))
@@ -150,60 +210,79 @@ def build_3d_court_and_motion(
         scene.addBody(ball_body)
         scene.addJoint(ball_joint)
 
-        # --- B. Full-Body Standing Shooter (aligned under ue_torque shoulder) ---
-        # Torso / Jersey (Royal Blue)
-        add_box(
-            scene,
-            "shooter_torso",
-            (0.0, -0.28, -0.14),
-            (0.13, 0.27, 0.18),
-            (0.10, 0.28, 0.72),
+        # --- B. Animated Left Guide Arm (lifts with ball for 2-hand shooting form) ---
+        l_arm = osim.Body("left_guide_arm", 2.0, osim.Vec3(0), osim.Inertia(0.01))
+        l_cap = osim.Sphere(0.062)
+        l_cap.setColor(osim.Vec3(*jersey))
+        l_arm.attachGeometry(l_cap)
+        l_joint = osim.PinJoint(
+            "left_arm_joint",
+            scene.getGround(),
+            osim.Vec3(0.0, -0.02, -0.32),
+            osim.Vec3(0),
+            l_arm,
+            osim.Vec3(0),
+            osim.Vec3(0),
         )
-        # Head & Neck
+        scene.addBody(l_arm)
+        scene.addJoint(l_joint)
+
+        l_seg = osim.PhysicalOffsetFrame(
+            "l_arm_seg", l_arm, osim.Transform(osim.Vec3(0.06, -0.22, 0.08))
+        )
+        l_cyl = osim.Cylinder(0.042, 0.24)
+        l_cyl.setColor(osim.Vec3(*skin))
+        l_seg.attachGeometry(l_cyl)
+        scene.addComponent(l_seg)
+
+        l_hand = osim.PhysicalOffsetFrame(
+            "l_hand_seg", l_arm, osim.Transform(osim.Vec3(0.10, -0.44, 0.14))
+        )
+        l_sph = osim.Sphere(0.05)
+        l_sph.setColor(osim.Vec3(*skin))
+        l_hand.attachGeometry(l_sph)
+        scene.addComponent(l_hand)
+
+        # --- C. Full-Body Standing Shooter (aligned under shoulder) ---
+        add_box(scene, "shooter_torso", (0.0, -0.28, -0.16), (0.13, 0.27, 0.18), jersey)
         head_frame = osim.PhysicalOffsetFrame(
             "shooter_head",
             scene.getGround(),
-            osim.Transform(osim.Vec3(0.0, 0.14, -0.14)),
+            osim.Transform(osim.Vec3(0.0, 0.14, -0.16)),
         )
         head_geom = osim.Sphere(0.11)
-        head_geom.setColor(osim.Vec3(0.85, 0.68, 0.55))
+        head_geom.setColor(osim.Vec3(*skin))
         head_frame.attachGeometry(head_geom)
         scene.addComponent(head_frame)
-        # Left Guide Arm
-        add_cyl(
-            scene, "left_arm", (0.04, -0.25, -0.34), 0.045, 0.24, (0.85, 0.68, 0.55)
-        )
-        # Shorts / Pelvis
+        # Headband for extra flair
+        add_cyl(scene, "headband", (0.0, 0.18, -0.16), 0.112, 0.022, (0.95, 0.95, 0.95))
         add_box(
             scene,
             "shooter_shorts",
-            (0.0, -0.66, -0.14),
+            (0.0, -0.66, -0.16),
             (0.14, 0.14, 0.19),
             (0.08, 0.18, 0.45),
         )
-        # Left & Right Legs
-        add_cyl(scene, "right_leg", (0.0, -1.12, -0.04), 0.06, 0.36, (0.85, 0.68, 0.55))
-        add_cyl(scene, "left_leg", (0.0, -1.12, -0.24), 0.06, 0.36, (0.85, 0.68, 0.55))
-        # Sneakers on court floor
+        add_cyl(scene, "right_leg", (0.0, -1.12, -0.06), 0.06, 0.36, skin)
+        add_cyl(scene, "left_leg", (0.0, -1.12, -0.26), 0.06, 0.36, skin)
         add_box(
             scene,
             "right_shoe",
-            (0.05, floor_y + 0.05, -0.04),
+            (0.05, floor_y + 0.05, -0.06),
             (0.14, 0.05, 0.06),
             (0.95, 0.95, 0.95),
         )
         add_box(
             scene,
             "left_shoe",
-            (0.05, floor_y + 0.05, -0.24),
+            (0.05, floor_y + 0.05, -0.26),
             (0.14, 0.05, 0.06),
             (0.95, 0.95, 0.95),
         )
 
-        # --- C. Hardwood Basketball Court & Arena Floor ---
+        # --- D. Hardwood Basketball Court & Pro Hoop ---
         mid_x = rx + ux * (hoop_dist * 0.5)
         mid_z = rz + uz * (hoop_dist * 0.5)
-        # Outer dark arena floor
         add_box(
             scene,
             "arena_apron",
@@ -212,7 +291,6 @@ def build_3d_court_and_motion(
             (0.12, 0.14, 0.18),
             rot_y,
         )
-        # Maple hardwood court
         add_box(
             scene,
             "hardwood_court",
@@ -221,30 +299,23 @@ def build_3d_court_and_motion(
             (0.82, 0.62, 0.38),
             rot_y,
         )
-        # Painted Key (under hoop)
-        key_x = hoop_x - ux * 1.4
-        key_z = hoop_z - uz * 1.4
         add_box(
             scene,
             "court_paint",
-            (key_x, floor_y + 0.012, key_z),
+            (hoop_x - ux * 1.4, floor_y + 0.012, hoop_z - uz * 1.4),
             (1.8, 0.005, 1.2),
             (0.15, 0.30, 0.65),
             rot_y,
         )
-        # Free-throw line & baseline stripes
-        ft_x = hoop_x - ux * 3.2
-        ft_z = hoop_z - uz * 3.2
         add_box(
             scene,
             "ft_line",
-            (ft_x, floor_y + 0.018, ft_z),
+            (hoop_x - ux * 3.2, floor_y + 0.018, hoop_z - uz * 3.2),
             (0.03, 0.005, 1.25),
             (0.98, 0.98, 0.98),
             rot_y,
         )
 
-        # --- D. Pro-Style Hoop (Rim, Net, Backboard, Shooter's Square, Pole) ---
         add_cyl(
             scene, "rim_frame", (hoop_x, hoop_y, hoop_z), 0.23, 0.025, (1.0, 0.25, 0.0)
         )
@@ -284,14 +355,19 @@ def build_3d_court_and_motion(
         scene.finalizeConnections()
         scene.printToXML(out_osim)
 
-    # --- E. Ball Trajectory (rides in hand -> swishes through rim -> drops to court) ---
+    # --- E. Ball + Left Guide Arm Trajectories ---
     times = tuned_states_table.getIndependentColumn()
     n = len(times)
     bx, by, bz = osim.Vector(n, 0.0), osim.Vector(n, 0.0), osim.Vector(n, 0.0)
+    l_arm_ang = osim.Vector(n, 0.0)
     zeros = osim.Vector(n, 0.0)
     t_rim_hit = hoop_dist / v_h
 
     for idx, t in enumerate(times):
+        # Left guide arm tracks shoulder elevation up to release, then holds guide pose
+        closest_sh = min(sh_traj, key=lambda p: abs(p[0] - t))[1]
+        l_arm_ang[idx] = min(closest_sh, math.radians(105.0))
+
         if t <= t_rel:
             closest = min(hand_traj, key=lambda p: abs(p[0] - t))
             bx[idx], by[idx], bz[idx] = closest[1], closest[2], closest[3]
@@ -302,7 +378,6 @@ def build_3d_court_and_motion(
                 by[idx] = max(ry + v_y * dt_fly - 0.5 * G * (dt_fly**2), floor_y + 0.12)
                 bz[idx] = rz + uz * v_h * dt_fly
             else:
-                # Soft net deceleration after swishing through the hoop!
                 dt_post = dt_fly - t_rim_hit
                 bx[idx] = hoop_x + ux * (v_h * 0.15) * dt_post
                 by[idx] = max(
@@ -317,6 +392,7 @@ def build_3d_court_and_motion(
         ("/jointset/ball_joint/ball_joint_coord_3/value", bx),
         ("/jointset/ball_joint/ball_joint_coord_4/value", by),
         ("/jointset/ball_joint/ball_joint_coord_5/value", bz),
+        ("/jointset/left_arm_joint/left_arm_joint_coord_0/value", l_arm_ang),
     ]:
         tuned_states_table.appendColumn(col_name, vec)
 
