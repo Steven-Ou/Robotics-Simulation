@@ -215,6 +215,9 @@ def build_3d_court_and_motion(
         )
         scene.addBody(ball_body)
         scene.addJoint(ball_joint)
+        ball_joint.getCoordinate(3).setDefaultValue(hand_traj[0][1])
+        ball_joint.getCoordinate(4).setDefaultValue(hand_traj[0][2])
+        ball_joint.getCoordinate(5).setDefaultValue(hand_traj[0][3])
 
         # --- B. Animated Left Guide Arm (lifts with ball for 2-hand shooting form) ---
         l_arm = osim.Body("left_guide_arm", 2.0, osim.Vec3(0), osim.Inertia(0.01))
@@ -233,18 +236,31 @@ def build_3d_court_and_motion(
         scene.addBody(l_arm)
         scene.addJoint(l_joint)
 
-        l_seg = osim.PhysicalOffsetFrame(
-            "l_arm_seg", l_arm, osim.Transform(osim.Vec3(0.06, -0.22, 0.08))
+        l_upper = osim.PhysicalOffsetFrame(
+            "l_upper_seg", l_arm, osim.Transform(osim.Vec3(0.0, -0.14, 0.0))
         )
-        l_cyl = osim.Cylinder(0.042, 0.24)
-        l_cyl.setColor(osim.Vec3(*skin))
-        l_seg.attachGeometry(l_cyl)
-        scene.addComponent(l_seg)
+        l_cyl1 = osim.Cylinder(0.042, 0.14)
+        l_cyl1.setColor(osim.Vec3(*skin))
+        l_upper.attachGeometry(l_cyl1)
+        scene.addComponent(l_upper)
+
+        l_fore = osim.PhysicalOffsetFrame(
+            "l_fore_seg",
+            l_arm,
+            osim.Transform(
+                osim.Rotation(math.radians(75.0), osim.CoordinateAxis(2)),
+                osim.Vec3(0.11, -0.26, 0.08),
+            ),
+        )
+        l_cyl2 = osim.Cylinder(0.036, 0.13)
+        l_cyl2.setColor(osim.Vec3(*skin))
+        l_fore.attachGeometry(l_cyl2)
+        scene.addComponent(l_fore)
 
         l_hand = osim.PhysicalOffsetFrame(
-            "l_hand_seg", l_arm, osim.Transform(osim.Vec3(0.10, -0.44, 0.14))
+            "l_hand_seg", l_arm, osim.Transform(osim.Vec3(0.22, -0.24, 0.14))
         )
-        l_sph = osim.Sphere(0.05)
+        l_sph = osim.Sphere(0.048)
         l_sph.setColor(osim.Vec3(*skin))
         l_hand.attachGeometry(l_sph)
         scene.addComponent(l_hand)
@@ -426,6 +442,11 @@ def run_shot(profile):
     coords = model.getCoordinateSet()
     sh_coord = coords.get("shoulder_elv")
     el_coord = coords.get("elbow_flexion")
+
+    if coords.contains("elv_angle"):
+        elv_plane = coords.get("elv_angle")
+        elv_plane.setValue(state, math.radians(90.0))
+        elv_plane.setLocked(state, True)
 
     sh_coord.setValue(state, math.radians(45.0))
     el_coord.setValue(state, math.radians(105.0))
