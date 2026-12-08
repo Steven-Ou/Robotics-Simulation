@@ -143,8 +143,14 @@ def build_3d_court_and_motion(
         bodies = scene.getBodySet()
         for b_idx in range(bodies.getSize()):
             body = bodies.get(b_idx)
-            for g_idx in range(body.getProperty_attached_geometry().size()):
+            num_geom = body.getPropertyByName("attached_geometry").size()
+            for g_idx in range(num_geom):
                 body.upd_attached_geometry(g_idx).upd_Appearance().set_visible(False)
+
+        # Also hide any torso/ribcage meshes attached directly to ground
+        ground = scene.getGround()
+        for g_idx in range(ground.getPropertyByName("attached_geometry").size()):
+            ground.upd_attached_geometry(g_idx).upd_Appearance().set_visible(False)
 
         # Attach sleek athletic sleeve + skin geometry directly to the moving right arm
         skin = (0.85, 0.68, 0.55)
@@ -434,6 +440,7 @@ def run_shot(profile):
     best_speed = -1.0
     release_raw = None
     hand_traj = []
+    sh_traj = []
 
     for i in range(1, steps + 1):
         t = i * dt
@@ -461,6 +468,7 @@ def run_shot(profile):
         vx, vy, vz = vel.get(0), vel.get(1), vel.get(2)
         speed = math.sqrt(vx**2 + vy**2 + vz**2)
         hand_traj.append((t, pos.get(0), pos.get(1), pos.get(2)))
+        sh_traj.append((t, sh_q))
 
         if 0.35 <= t <= 0.90 and vy > 0 and speed > best_speed:
             best_speed = speed
@@ -523,6 +531,7 @@ def run_shot(profile):
         build_3d_court_and_motion(
             manager.getStatesTable(),
             hand_traj,
+            sh_traj,
             (t_rel, rx, ry, rz, ux, uz, v_h, v_y),
             hoop_dist,
             "shot_midrange.sto",
@@ -532,6 +541,7 @@ def run_shot(profile):
         build_3d_court_and_motion(
             manager.getStatesTable(),
             hand_traj,
+            sh_traj,
             (t_rel, rx, ry, rz, ux, uz, v_h, v_y),
             hoop_dist,
             "shot_3pt.sto",
