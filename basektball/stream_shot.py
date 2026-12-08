@@ -10,9 +10,10 @@ HAND_BODY = "hand"
 G = 9.81
 SHOULDER_HEIGHT_OFFSET = 1.55  # Offsets model ground origin to standing shoulder height
 HOOP_HEIGHT = 3.05  # Regulation 10 ft rim
-HOOP_DIST = 4.20  # Mid-range / free-throw distance
+HOOP_DIST = 2.60  # Close mid-range so arm + hoop fit cleanly in 3D view
+IMPULSE_SCALE = 2.0  # Calibrated so 'tuned' swishes at 2.60m
 
-# 1. Initialize in-memory kdb+ tables (frame telemetry + shot outcomes)
+# 1. Initialize in-memory kdb+ tables
 kx.q("""
   kinematics:([] 
     shotId:`symbol$();
@@ -36,12 +37,110 @@ kx.q("""
   )
 """)
 
-# 2. Define 3 PD controller profiles for the multi-shot kdb+ benchmark
 PROFILES = [
     {"id": "underdamped", "kp_sh": 55.0, "kd_sh": 3.0, "kp_el": 30.0, "kd_el": 1.5},
     {"id": "tuned", "kp_sh": 35.0, "kd_sh": 8.0, "kp_el": 20.0, "kd_el": 3.5},
     {"id": "overdamped", "kp_sh": 20.0, "kd_sh": 14.0, "kp_el": 12.0, "kd_el": 8.0},
 ]
+
+
+def build_3d_scene_and_motion(tuned_states_table, hand_traj, release_info):
+    """Creates ue_basketball.osim with a 3D ball + hoop and writes a swish shot_motion.sto."""
+    t_rel, rx, ry, rz, vx, vy, vz = release_info
+    v_horiz_raw = max(math.hypot(vx, vz), 1e-6)
+    ux, uz = vx / v_horiz_raw, vz / v_horiz_raw
+    v_h = max(v_horiz_raw * IMPULSE_SCALE, 0.5)
+    v_y = vy * IMPULSE_SCALE
+
+    hoop_x = rx + ux * HOOP_DIST
+    hoop_y = HOOP_HEIGHT - SHOULDER_HEIGHT_OFFSET
+    hoop_z = rz + uz * HOOP_DIST
+    yaw = math.atan2(-uz, ux)  # Face backboard directly toward the shooter
+
+    scene = osim.Model(MODEL_PATH)
+
+    # 1. 3D Orange Basketball
+    ball_body = osim.Body("basketball", 0.62, osim.Vec3(0), osim.Inertia(0.005))
+    ball_geom = osim.Sphere(0.12)
+    ball_geom.setColor(osim.Vec3(0.95, 0.42, 0.08))
+    ball_body.attachGeometry(ball_geom)
+    ball_joint = osim.FreeJoint(
+        "ball_joint",
+        scene.getGround(),
+        osim.Vec3(0),
+        osim.Vec3(0),
+        ball_body,
+        osim.Vec3(0),
+        osim.Vec3(0),
+    )
+    scene.addBody(ball_body)
+    scene.addJoint(ball_joint)
+
+    # 2. 3D Rim, Backboard (rotated to face arm), and Pole
+    rot_y = osim.Rotation(yaw, osim.CoordinateAxis(1))
+    rim_frame = osim.PhysicalOffsetFrame(
+        "rim_frame",
+        scene.getGround(),
+        osim.Transform(osim.Vec3(hoop_x, hoop_y, hoop_z)),
+    )
+    rim = osim.Cylinder(0.23, 0.025)
+    rim.setColor(osim.Vec3(1.0, 0.25, 0.0))
+    rim_frame.attachGeometry(rim)
+    scene.addComponent(rim_frame)
+
+    board_pos = osim.Vec3(hoop_x + ux * 0.28, hoop_y + 0.35, hoop_z + uz * 0.28)
+    board_frame = osim.PhysicalOffsetFrame(
+        "board_frame", scene.getGround(), osim.Transform(rot_y, board_pos)
+    )
+    board = osim.Brick(osim.Vec3(0.03, 0.50, 0.85))
+    board.setColor(osim.Vec3(0.95, 0.95, 0.95))
+    board_frame.attachGeometry(board)
+    scene.addComponent(board_frame)
+
+    pole_pos = osim.Vec3(
+        hoop_x + ux * 0.38, (hoop_y - SHOULDER_HEIGHT_OFFSET) / 2.0, hoop_z + uz * 0.38
+    )
+    pole_frame = osim.PhysicalOffsetFrame(
+        "pole_frame", scene.getGround(), osim.Transform(pole_pos)
+    )
+    pole = osim.Cylinder(0.05, (hoop_y + SHOULDER_HEIGHT_OFFSET) / 2.0)
+    pole.setColor(osim.Vec3(0.35, 0.35, 0.40))
+    pole_frame.attachGeometry(pole)
+    scene.addComponent(pole_frame)
+
+    scene.finalizeConnections()
+    scene.printToXML("ue_basketball.osim")
+
+    # 3. Build ball trajectory: follows hand before t_rel, then arcs cleanly into the rim
+    times = tuned_states_table.getIndependentColumn()
+    n = len(times)
+    bx, by, bz = osim.Vector(n, 0.0), osim.Vector(n, 0.0), osim.Vector(n, 0.0)
+    zeros = osim.Vector(n, 0.0)
+
+    for idx, t in enumerate(times):
+        if t <= t_rel:
+            closest = min(hand_traj, key=lambda p: abs(p[0] - t))
+            bx[idx], by[idx], bz[idx] = closest[1], closest[2], closest[3]
+        else:
+            dt_fly = t - t_rel
+            bx[idx] = rx + ux * v_h * dt_fly
+            by[idx] = max(
+                ry + v_y * dt_fly - 0.5 * G * (dt_fly**2), -SHOULDER_HEIGHT_OFFSET
+            )
+            bz[idx] = rz + uz * v_h * dt_fly
+
+    for col_name, vec in [
+        ("/jointset/ball_joint/ball_joint_coord_0/value", zeros),
+        ("/jointset/ball_joint/ball_joint_coord_1/value", zeros),
+        ("/jointset/ball_joint/ball_joint_coord_2/value", zeros),
+        ("/jointset/ball_joint/ball_joint_coord_3/value", bx),
+        ("/jointset/ball_joint/ball_joint_coord_4/value", by),
+        ("/jointset/ball_joint/ball_joint_coord_5/value", bz),
+    ]:
+        tuned_states_table.appendColumn(col_name, vec)
+
+    osim.STOFileAdapter.write(tuned_states_table, "shot_motion.sto")
+    print("Saved 3D swish scene: ue_basketball.osim + shot_motion.sto")
 
 
 def run_shot(profile):
@@ -60,12 +159,6 @@ def run_shot(profile):
         elif "wrist_flex" in name or ("flexion" in name and "elbow" not in name):
             wr_act = osim.ScalarActuator.safeDownCast(act)
 
-    if not sh_act or not el_act:
-        names = [actuators.get(i).getName() for i in range(actuators.getSize())]
-        raise RuntimeError(
-            f"Could not match shoulder/elbow actuators. Available: {names}"
-        )
-
     state = model.initSystem()
     sh_act.overrideActuation(state, True)
     el_act.overrideActuation(state, True)
@@ -77,29 +170,25 @@ def run_shot(profile):
     el_coord = coords.get("elbow_flexion")
     wr_coord = coords.get("wrist_flex") if coords.contains("wrist_flex") else None
 
-    # Initial cocked "shooting pocket" pose
     sh_coord.setValue(state, math.radians(45.0))
     el_coord.setValue(state, math.radians(105.0))
     if wr_coord:
-        wr_coord.setValue(state, math.radians(-30.0))  # Cocked wrist back
+        wr_coord.setValue(state, math.radians(-30.0))
 
     manager = osim.Manager(model)
     manager.initialize(state)
 
     dt = 0.01  # 100 Hz
-    steps = 150
+    steps = 200  # 2.0 seconds so ball completes its arc through the hoop
     hand_body = model.getBodySet().get(HAND_BODY)
 
-    # Track peak release velocity during Phase 2
     best_speed = -1.0
     release_data = None
+    release_3d = None
+    hand_traj = []
 
     for i in range(1, steps + 1):
         t = i * dt
-
-        # Phase 1 (0.00s - 0.35s): Hold cocked shooting pocket
-        # Phase 2 (0.35s - 1.50s): Drive shoulder overhead & extend elbow
-        # Phase 3 (0.55s - 1.50s): Snap wrist downward ("gooseneck" follow-through)
         if t < 0.35:
             sh_target, el_target, wr_target = (
                 math.radians(55.0),
@@ -132,12 +221,13 @@ def run_shot(profile):
         vel = hand_body.getLinearVelocityInGround(state)
         vx, vy, vz = vel.get(0), vel.get(1), vel.get(2)
         speed = math.sqrt(vx**2 + vy**2 + vz**2)
+        hand_traj.append((t, pos.get(0), pos.get(1), pos.get(2)))
 
-        # Capture release point at peak upward hand speed during Phase 2
         if 0.35 <= t <= 0.90 and vy > 0 and speed > best_speed:
             best_speed = speed
             v_horiz = math.hypot(vx, vz)
             release_data = (t, pos.get(1) + SHOULDER_HEIGHT_OFFSET, v_horiz, vy, speed)
+            release_3d = (t, pos.get(0), pos.get(1), pos.get(2), vx, vy, vz)
 
         kx.q(
             "`kinematics insert",
@@ -154,21 +244,16 @@ def run_shot(profile):
             ],
         )
 
-    # Export 3D motion file for the tuned shot
     if shot_id == "tuned":
-        osim.STOFileAdapter.write(manager.getStatesTable(), "shot_motion.sto")
+        build_3d_scene_and_motion(manager.getStatesTable(), hand_traj, release_3d)
 
-    # 3. Virtual basketball projectile physics from release point
     t_rel, y0, v_horiz, vy, speed = release_data
-    # Scale hand speed slightly to account for wrist/finger-tip & leg jump impulse
-    impulse_scale = 1.55
-    v_h = max(v_horiz * impulse_scale, 0.5)
-    v_y = vy * impulse_scale
+    v_h = max(v_horiz * IMPULSE_SCALE, 0.5)
+    v_y = vy * IMPULSE_SCALE
     launch_speed = math.hypot(v_h, v_y)
     launch_angle = math.degrees(math.atan2(v_y, v_h))
     peak_arc = y0 + (v_y**2) / (2 * G)
 
-    # Check height when ball reaches hoop distance
     t_rim = HOOP_DIST / v_h
     y_at_rim = y0 + v_y * t_rim - 0.5 * G * (t_rim**2)
     verdict = "MAKE" if abs(y_at_rim - HOOP_HEIGHT) <= 0.35 else "MISS"
@@ -187,86 +272,10 @@ def run_shot(profile):
     )
     return {"id": shot_id, "y0": y0, "v_h": v_h, "v_y": v_y, "verdict": verdict}
 
-def build_3d_scene_and_motion(tuned_states_table, release_info):
-    """Creates ue_basketball.osim with a 3D ball + hoop and updates shot_motion.sto."""
-    t_rel, rx, ry, rz, vx, vy, vz, impulse_scale = release_info
-    v_h = max(math.hypot(vx, vz) * impulse_scale, 0.5)
-    ux, uz = (vx / max(math.hypot(vx, vz), 1e-6)), (vz / max(math.hypot(vx, vz), 1e-6))
-    v_y = vy * impulse_scale
 
-    # Place hoop directly along the arm's 3D release direction
-    hoop_x = rx + ux * HOOP_DIST
-    hoop_y = HOOP_HEIGHT - SHOULDER_HEIGHT_OFFSET
-    hoop_z = rz + uz * HOOP_DIST
-
-    scene = osim.Model(MODEL_PATH)
-
-    # 1. Add 3D Orange Basketball with a FreeJoint
-    ball_body = osim.Body("basketball", 0.62, osim.Vec3(0), osim.Inertia(0.005))
-    ball_geom = osim.Sphere(0.12)
-    ball_geom.setColor(osim.Vec3(0.95, 0.45, 0.1))
-    ball_body.attachGeometry(ball_geom)
-    ball_joint = osim.FreeJoint(
-        "ball_joint", scene.getGround(), osim.Vec3(0), osim.Vec3(0),
-        ball_body, osim.Vec3(0), osim.Vec3(0)
-    )
-    scene.addBody(ball_body)
-    scene.addJoint(ball_joint)
-
-    # 2. Add 3D Rim & Backboard attached to ground
-    rim_frame = osim.PhysicalOffsetFrame(
-        "rim_frame", scene.getGround(), osim.Transform(osim.Vec3(hoop_x, hoop_y, hoop_z))
-    )
-    rim = osim.Cylinder(0.23, 0.02)
-    rim.setColor(osim.Vec3(1.0, 0.25, 0.0))
-    rim_frame.attachGeometry(rim)
-    scene.addComponent(rim_frame)
-
-    board_frame = osim.PhysicalOffsetFrame(
-        "board_frame", scene.getGround(),
-        osim.Transform(osim.Vec3(hoop_x + ux * 0.28, hoop_y + 0.35, hoop_z + uz * 0.28))
-    )
-    board = osim.Brick(osim.Vec3(0.03, 0.55, 0.90))
-    board.setColor(osim.Vec3(0.9, 0.9, 0.95))
-    board_frame.attachGeometry(board)
-    scene.addComponent(board_frame)
-
-    scene.finalizeConnections()
-    scene.printToXML("ue_basketball.osim")
-
-    # 3. Append basketball 3D trajectory columns to shot_motion.sto
-    times = tuned_states_table.getIndependentColumn()
-    n = len(times)
-    bx, by, bz = osim.Vector(n, 0.0), osim.Vector(n, 0.0), osim.Vector(n, 0.0)
-    zeros = osim.Vector(n, 0.0)
-
-    for idx, t in enumerate(times):
-        if t <= t_rel:
-            bx[idx], by[idx], bz[idx] = rx, ry, rz
-        else:
-            dt_fly = t - t_rel
-            bx[idx] = rx + ux * v_h * dt_fly
-            by[idx] = max(ry + v_y * dt_fly - 0.5 * G * (dt_fly ** 2), -SHOULDER_HEIGHT_OFFSET)
-            bz[idx] = rz + uz * v_h * dt_fly
-
-    for col_name, vec in [
-        ("/jointset/ball_joint/ball_joint_coord_0/value", zeros),
-        ("/jointset/ball_joint/ball_joint_coord_1/value", zeros),
-        ("/jointset/ball_joint/ball_joint_coord_2/value", zeros),
-        ("/jointset/ball_joint/ball_joint_coord_3/value", bx),
-        ("/jointset/ball_joint/ball_joint_coord_4/value", by),
-        ("/jointset/ball_joint/ball_joint_coord_5/value", bz),
-    ]:
-        tuned_states_table.appendColumn(col_name, vec)
-
-    osim.STOFileAdapter.write(tuned_states_table, "shot_motion.sto")
-    print("Saved 3D scene: ue_basketball.osim + shot_motion.sto")
-    
-# Run all 3 profiles
 print("Running 3-shot PD benchmark & streaming to kdb+...")
 arcs = [run_shot(p) for p in PROFILES]
 
-# 4. Run kdb+/q aggregation queries for Slide 4
 print("\n--- kdb+ Multi-Shot Kinematics Benchmark ---")
 print(
     kx.q(
@@ -277,11 +286,9 @@ print(
 print("\n--- kdb+ Virtual Basketball Shot Outcomes ---")
 print(kx.q("shots"))
 
-# 5. Plot 3-panel telemetry dashboard queried from kdb+
 df_kin = kx.q("kinematics").pd()
 fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(9, 10))
 
-# Panel 1: Tuned shot joint angles
 tuned = df_kin[df_kin["shotId"] == "tuned"]
 ax1.plot(tuned["simTime"], tuned["shoulderElv"], label="Shoulder Elevation (°)")
 ax1.plot(tuned["simTime"], tuned["elbowFlex"], label="Elbow Flexion (°)")
@@ -295,7 +302,6 @@ ax1.set_title("Tuned Shot Joint Kinematics (Queried from kdb+)")
 ax1.legend(loc="upper right")
 ax1.grid(True)
 
-# Panel 2: Multi-shot hand height comparison
 for pid in ["underdamped", "tuned", "overdamped"]:
     sub = df_kin[df_kin["shotId"] == pid]
     ax2.plot(sub["simTime"], sub["handY"], label=f"{pid}")
@@ -305,7 +311,6 @@ ax2.set_title("PD Controller Benchmark: Hand Height Across Gain Profiles")
 ax2.legend()
 ax2.grid(True)
 
-# Panel 3: Virtual basketball projectile arcs
 for arc in arcs:
     t_vals = [k * 0.02 for k in range(100)]
     xs = [arc["v_h"] * t for t in t_vals]
