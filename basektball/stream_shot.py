@@ -161,7 +161,7 @@ def run_shot(profile):
     # 3. Virtual basketball projectile physics from release point
     t_rel, y0, v_horiz, vy, speed = release_data
     # Scale hand speed slightly to account for wrist/finger-tip & leg jump impulse
-    impulse_scale = 2.2
+    impulse_scale = 1.55
     v_h = max(v_horiz * impulse_scale, 0.5)
     v_y = vy * impulse_scale
     launch_speed = math.hypot(v_h, v_y)
