@@ -1,4 +1,4 @@
-## v0.4 — PD Gain & Target Tuning
-- **Change:** Reduced PD gains from `kp_sh=80, kd_sh=12, kp_el=50, kd_el=8` to `kp_sh=18, kd_sh=6, kp_el=10, kd_el=3`, and adjusted target angles from `(135°, 20°)` to `(120°, 15°)`.
-- **Why:** Initial high stiffness caused excessive angular acceleration and overshoot on the lightweight upper-limb model.
-- **Result:** Eliminated violent overshoot; arm lifted smoothly to a shot apex at `simTime = 0.92 s` (`shoulderElv = 90.33°`, `elbowFlex = 17.21°`, `handY = +0.0106 m`, up from `-0.4658 m`). Exported updated `shot_motion.sto` and `shot_telemetry.png`.
+## v0.5 — Two-Phase Jump-Shot Trajectory (Load → Release)
+- **Change:** Set initial joint pose to a cocked shooting pocket (`shoulder_elv = 45°`, `elbow_flexion = 105°`), added a 2-phase setpoint switch at `t = 0.35 s` (`(55°, 105°)` → `(135°, 10°)`), and increased PD gains to `kp_sh=35, kd_sh=8, kp_el=20, kd_el=3.5`.
+- **Why:** In `v0.4`, starting with a straight elbow (`0°`) and low shoulder stiffness (`kp_sh=18`) caused the arm to stall horizontally at `90°` under gravity instead of executing an overhead shot.
+- **Result:** Verified in OpenSim Creator—arm holds the cocked pocket, drives smoothly overhead, and extends into a clean, stable follow-through by `t = 1.02 s`.
