@@ -44,25 +44,36 @@ el_act = osim.ScalarActuator.safeDownCast(el_act)
 state = model.initSystem()
 sh_act.overrideActuation(state, True)
 el_act.overrideActuation(state, True)
-manager = osim.Manager(model)
-manager.initialize(state)
 
-# 3. PD Controller targets (radians) & gains for a shooting motion
-sh_target = math.radians(120.0)  # High release angle
-el_target = math.radians(15.0)   # Clean follow-through extension
-kp_sh, kd_sh = 18.0, 6.0         # Gentler shoulder lift + damping
-kp_el, kd_el = 10.0, 3.0         # Smooth elbow snap
-
-dt = 0.01  # 100 Hz
-steps = 150
-print(f"Running {steps}-frame PD-controlled shot & streaming to kdb+...")
-
+# Grab coordinates and set initial cocked "shooting pocket" pose
 coords = model.getCoordinateSet()
 sh_coord = coords.get("shoulder_elv")
 el_coord = coords.get("elbow_flexion")
+sh_coord.setValue(state, math.radians(45.0))
+el_coord.setValue(state, math.radians(105.0))
+
+manager = osim.Manager(model)
+manager.initialize(state)
+
+# 3. PD Controller gains (strong enough to beat gravity past 90 deg)
+kp_sh, kd_sh = 35.0, 8.0
+kp_el, kd_el = 20.0, 3.5
+
+dt = 0.01  # 100 Hz
+steps = 150
+print(f"Running {steps}-frame 2-phase basketball shot & streaming to kdb+...")
 
 for i in range(1, steps + 1):
     t = i * dt
+
+    # Phase 1 (0.00s - 0.35s): Hold cocked shooting pocket
+    # Phase 2 (0.35s - 1.50s): Drive shoulder overhead & snap elbow straight
+    if t < 0.35:
+        sh_target = math.radians(55.0)
+        el_target = math.radians(105.0)
+    else:
+        sh_target = math.radians(135.0)
+        el_target = math.radians(10.0)
 
     # Compute PD torques from current state
     sh_q, sh_qd = sh_coord.getValue(state), sh_coord.getSpeedValue(state)
