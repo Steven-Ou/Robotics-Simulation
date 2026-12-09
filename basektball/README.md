@@ -30,9 +30,14 @@
 
 ## How to Run
 
-### 1. Run the Simulation & `kdb+/q` Pipeline
-Activate `opensim_env`, ensure your `kc.lic` file is in the project root (or `QLIC` is set), and run:
+### 1. Prerequisites & KDB-X License (`kc.lic`)
+1. Activate your `opensim_env` Conda environment (`Python 3.9` with `opensim`, `pykx`, `numpy`, and `matplotlib`).
+2. **Get a free `kc.lic` license:** Because `kc.lic` is a personal license file, it is excluded from this repository via `.gitignore`. To run the Python/kdb+ pipeline locally:
+   * Download a free **KDB-X Community Edition** license (`kc.lic`) from [KX](https://kx.com/).
+   * Place `kc.lic` in the project root directory (or export `QLIC=$(pwd)`).
+   * *(Note: No license is needed if you only want to view the pre-generated `.osim` and `.sto` animations in OpenSim Creator.)*
 
+### 2. Run the Simulation & `kdb+/q` Pipeline
 ```bash
 python stream_shot.py
 ```
